@@ -2,72 +2,118 @@
 
 ## NAME
 
-dial - a countdown drawn as a disc with a wedge that sweeps away
+dial - a countdown drawn as a disc with a wedge that sweeps away, on its own clock, in a label or in a treeview row
 
 ## SYNOPSIS
 
 ```tcl
 package require dial
 
-set lbl [ttk::label .d]
-set photo ""
-proc tick {} {
-    set p [expr {$::left / double($::window)}]
-    set ::photo [dial::show .d $::photo $p cooling "[expr {int($::left/1000)}]" 64]
-}
+# The big disc: a label with a caption over it.
+ttk::label .cool
+dial::count .cool [expr {[clock milliseconds] + 30000}] 30000 -caption "COOL-DOWN" -size 96
+
+# The small mark: the image of a treeview row.
+$tree insert {} end -id example.com -text "example.com"
+dial::count [list $tree example.com] $endMs $spanMs -size 16
+
+# At rest, and off.
+dial::rest  .cool busy -caption "USING" -size 96
+dial::clear [list $tree example.com]
 ```
 
 ## DESCRIPTION
 
-A count running down wants a shape that cannot be read backwards. A shrinking bar still reads as a filling bar, and a bare number says nothing about how much of the wait is left. dial draws the MOBA/RPG ability idiom instead: a disc with a dark wedge over the time still to run, sweeping away clockwise, so the disc is fully dark when the count starts and fully lit when it expires. The caption in the middle settles it either way.
+A count running down wants a shape that cannot be read backwards. A shrinking bar still reads as a filling bar, and a bare number says nothing about how much of the wait is left. dial draws the MOBA/RPG ability idiom instead: a disc with a dark wedge over the time still to run, sweeping away clockwise, so the disc is fully dark when the count starts and fully lit when it expires.
 
-The disc is one SVG rendered through Tk 9's native svg photo format, so there are no image files to ship and no external renderer. Everything outside the disc is transparent: the photo composites onto whatever background the containing widget has, under any ttk theme.
+A caller asserts what a target shows, and the module keeps it true. `dial::count` says a target counts down to an end time; `dial::rest` says it shows a face with no wedge. The module owns one photo per target, redraws it in place on a shared timer while a count runs, and stops when the count reaches its end. An assertion identical to the last one changes nothing, so a caller that polls its own state can assert on every poll without remembering what it said before.
 
-Text is not in the SVG. nanosvg, the renderer behind Tk's svg photo format, parses `<text>` and draws nothing, so the caption rides on the widget as `-text ... -compound center` over the image.
+The disc is one SVG rendered through Tk 9's native svg photo format, so there are no image files to ship and no external renderer. Everything outside the disc is transparent, its edge blended by alpha, so the photo composites onto whatever ground the widget or the row has: a theme's background, a selected row's highlight, a row tagged in its own colour.
 
-A render costs about 0.2 ms including the photo delete, so a dial re-renders from scratch on every tick rather than caching angles. Callers own the photo's lifetime: hand the previous photo back and it is deleted once the widget is holding the new one.
+## TARGETS
 
-## STATES
+A target is where a dial is shown.
 
-A dial has a face per state. Three come with the module:
+**A widget** that takes `-image`, such as a `label` or `ttk::label`. This is the big disc. It can carry a caption: text is not in the SVG, because nanosvg, the renderer behind Tk's svg photo format, parses `<text>` and draws nothing, so the caption rides on the widget as `-text` with `-compound center`, in the face's ink.
+
+**A `{treeview item}` pair.** The dial is the item's `-image`, drawn in the tree column beside the row's text. This is the small mark in a list. A row's text is the caller's, so a caption on a row is an error.
+
+A ttk::treeview does not repaint an item when the photo it shows changes in place, where a label does. The module therefore points a row at its photo again after every frame; a caller does nothing about it.
+
+## FACES
+
+A face is the disc's colour: one colour for a flat disc, or three for a radial gradient (outer highlight, mid, rim), and optionally an ink for a caption. Three come with the module:
 
 **cooling**
-: A count running down. The only state with a wedge, so it is the only one that reads `p`.
+: The stock face of a count.
 
 **held**
-: The count has run out and nothing is acting on it yet.
+: A count that has run out with nothing yet acting on it.
 
 **busy**
-: Whatever the dial counts for is under way.
+: Whatever the dial counts for, under way.
 
-Each stock face is mid-toned enough to sit on a white background and light enough to sit on a near-black one, which is the constraint that picked them. None of them is green: green reads as go, and no state here is one to act on. A state the module does not know falls back to `cooling` rather than erroring, so a caption always has a disc under it.
+Each stock face is mid-toned enough to sit on a white ground and light enough to sit on a near-black one, which is the constraint that picked them. None of them is green: green reads as go, and no state here is one to act on. A caller with its own palette defines the faces it wants with `dial::face` and leaves the rest at the stock colours. A face the module does not know draws as `cooling`, so a target always has a disc.
 
 ## COMMANDS
 
-**dial::photo** *p* *state* *size* ?*ring*?
-: Render a dial and return the photo. *p* is the fraction of the count still to run, 1.0 at the start and 0.0 at expiry, clamped to that range and ignored by states with no wedge. *size* is the rasterised width in pixels. *ring* is a colour for a selection ring drawn outside the rims, empty for none. The caller owns the returned photo and must `image delete` it.
+**dial::count** *target* *end* *span* ?*-face* *f*? ?*-caption* *text*? ?*-ring* *colour*? ?*-size* *px*?
+: Show a count on *target*. *end* is the `clock milliseconds` moment the count reaches zero. *span* is how many milliseconds the full disc stands for; the wedge covers `(end - now) / span`, clamped to 0..1. A *span* longer than the time left starts the disc part-cleared. The face is `cooling` unless *-face* names another. When the count reaches *end* the disc is drawn lit once and the target leaves the timer; it stays lit until something else is asserted. A different *end* re-anchors the sweep.
 
-**dial::show** *label* *old* *p* *state* *caption* *size* ?*ring*?
-: Render a dial, point *label* at it with *caption* centred over it in the state's ink, and delete the photo *old* (empty for the first draw). The delete happens after the configure, so the widget is never holding a photo that has gone. Returns the new photo, to be handed back as *old* next time.
+**dial::rest** *target* *face* ?*-caption* *text*? ?*-ring* *colour*? ?*-size* *px*?
+: Show *face* on *target* with no wedge and no timer.
 
-**dial::ink** *state*
-: The caption colour that goes with a state's face, for a caller styling the label itself.
+**dial::clear** *target*
+: Take the dial off *target*: its `-image` is emptied if it still shows the module's photo, the photo is deleted, and the target is forgotten. A target the module does not know is left alone, so a caller may clear every row it is not counting on each poll.
 
-**dial::face** *state* *gradient* *ink*
-: Define or replace a face. *gradient* is a three-element list of colours - outer highlight, mid, rim - and *ink* is the caption colour. A caller with its own palette names the states it wants and leaves the rest at the stock colours.
+**dial::get** *target*
+: What was last asserted on *target*, as a dict of `kind` (`count` or `rest`), `end`, `span`, `face`, `caption`, `ring` and `size`, or the empty string for a target the module does not know. It is how a test reads a dial without comparing pixels.
+
+**dial::face** *name* *colours* ?*ink*?
+: Define or replace a face. *colours* is one colour or a list of three. *ink* is the caption colour; a face without one takes no caption. Targets already wearing *name* are redrawn, so a theme that registers its faces again recolours every dial on screen.
+
+**dial::ink** *face*
+: The caption colour of *face*, or the empty string for a face given none.
+
+The options of `count` and `rest`:
+
+*-caption* *text*
+: For a widget target: sets its `-text`, `-compound center`, and `-foreground` to the face's ink. Without it the widget's text is the caller's and is left alone.
+
+*-ring* *colour*
+: A selection ring drawn outside the rims, empty for none. Its geometry belongs to the module, so it scales with the disc; its colour comes from the caller, because whether a dial is the selected one is a fact only the caller holds.
+
+*-size* *px*
+: The photo's width in pixels, fixed per target. The default is one line of `TkDefaultFont`. Asserting a new size draws a new photo and deletes the old one.
+
+## THE TIMER
+
+One `after` loop serves every target, and only the targets with a count still running cost it anything; a thousand rows never asserted cost nothing. A visible target is redrawn when its wedge has moved by a pixel of rim. A target that cannot be seen is not drawn: a widget that is not viewable, or a row whose treeview is not viewable or that has no bbox, being scrolled out of view or under a closed parent. The loop sleeps for the shortest wait any running count wants, one pixel of rim travel clamped to 40 ms - 1 s, or that count's end if it comes sooner, so a dial revealed after a while hidden is redrawn within one frame.
+
+Every time the module reads is `clock milliseconds`. A test or a screenshot rig that maps the `clock` ensemble's `milliseconds` to a fixed value gets the same frame every time.
+
+An assertion that changes something draws once, visible or not. An identical one checks only that the target still shows the module's photo, and points it back if not: a row deleted and inserted again under the same id, or another hand setting `-image`, gets its dial back on the next identical assertion.
+
+A target whose widget, treeview or row has gone is forgotten on the timer's next pass, or at the next assertion for a target at rest. Anything a target does wrong during a pass drops that target. The timer raises no background error.
 
 ## NOTES
 
-The ring's geometry belongs to the module, so it scales with the face at any text scale; its colour arrives from the caller, because whether this dial is the selected one is a fact only the caller holds. The ring sits outside the disc, so a colour handed in cannot reach the face's legibility.
+The photo is updated in place with `copy -compositingrule set`. The default rule would composite each frame's anti-aliased edge over the last one's, and the edge would thicken as the wedge swept.
+
+The disc carries two rims, because one cannot serve both grounds: the pale outer ring separates the disc from a dark ground, the dark inner ring from a light one. Each is invisible against the ground it is not for.
 
 The ring is two strokes, not one. The `busy` face is amber, and a gold ring laid straight onto gold reads as a slightly fatter disc rather than as a selection; the dark stroke inside it is the separation that makes the ring a ring.
 
-The disc carries two rims, because one cannot serve both backgrounds: the pale outer ring separates the disc from a dark background, the dark inner ring from a light one. Each is invisible against the background it is not for.
+A frame, render and in-place copy together, measured about 0.09 ms for a 16 px row mark and 0.26 ms for a 64 px disc on the machine the module was built on.
 
 ## REQUIREMENTS
 
-Tcl 9 and Tk 9, the latter for the svg photo format. The module is Tk-free at load - it defines procedures and nothing else - so it can be required into an interpreter that has no Tk and may never draw.
+Tcl 9 and Tk 9, the latter for the svg photo format. The module is Tk-free at load - it defines procedures and nothing else, and creates no image before the first assertion - so it can be required into an interpreter that has no Tk and may never draw.
+
+## CHANGES
+
+**2.0**, in draft as `2.0a1`, which `package prefer latest` loads. The dial runs its own clock and draws into a target, a widget or a treeview row: `count`, `rest`, `clear` and `get` replace 1.0's `photo` and `show`, and a caller no longer ticks, computes the wedge, or hands photos back. A face may be one colour, and its ink is optional. A 1.0 caller stays on `dial-1.0.tm`, which remains beside it.
 
 ## KEYWORDS
 
-countdown, dial, timer, SVG, photo, wedge, Tk
+countdown, dial, timer, SVG, photo, wedge, treeview, Tk
