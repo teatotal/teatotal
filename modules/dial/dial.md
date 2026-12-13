@@ -64,13 +64,13 @@ Each stock face is mid-toned enough to sit on a white ground and light enough to
 : Show *face* on *target* with no wedge and no timer.
 
 **dial::clear** *target*
-: Take the dial off *target*: its `-image` is emptied if it still shows the module's photo, the photo is deleted, and the target is forgotten. A target the module does not know is left alone, so a caller may clear every row it is not counting on each poll.
+: Take the dial off *target*: its `-image` is emptied if it still shows the module's photo, a caption the module set is taken back if the label still shows it, the photo is deleted, and the target is forgotten. A target the module does not know is left alone, so a caller may clear every row it is not counting on each poll.
 
 **dial::get** *target*
 : What was last asserted on *target*, as a dict of `kind` (`count` or `rest`), `end`, `span`, `face`, `caption`, `ring` and `size`, or the empty string for a target the module does not know. It is how a test reads a dial without comparing pixels.
 
 **dial::face** *name* *colours* ?*ink*?
-: Define or replace a face. *colours* is one colour or a list of three. *ink* is the caption colour; a face without one takes no caption. Targets already wearing *name* are redrawn, so a theme that registers its faces again recolours every dial on screen.
+: Define or replace a face. *colours* is one colour or a list of three, in any form Tk reads, a platform's system colours included. *ink* is the caption colour; a face without one takes no caption. With Tk loaded, a colour or ink Tk cannot read is refused here. Targets already wearing *name* are redrawn, so a theme that registers its faces again recolours every dial on screen; redefining `cooling` also redraws targets wearing a face never defined, which draw as `cooling`.
 
 **dial::ink** *face*
 : The caption colour of *face*, or the empty string for a face given none.
@@ -78,23 +78,31 @@ Each stock face is mid-toned enough to sit on a white ground and light enough to
 The options of `count` and `rest`:
 
 *-caption* *text*
-: For a widget target: sets its `-text`, `-compound center`, and `-foreground` to the face's ink. Without it the widget's text is the caller's and is left alone.
+: For a widget target: sets its `-text`, `-compound center`, and `-foreground` to the face's ink. A later assertion without a caption takes the text back if the label still shows it, and otherwise leaves the widget's text to the caller. A widget that takes `-image` but not `-foreground`, such as a `ttk::button`, cannot carry a caption.
 
 *-ring* *colour*
-: A selection ring drawn outside the rims, empty for none. Its geometry belongs to the module, so it scales with the disc; its colour comes from the caller, because whether a dial is the selected one is a fact only the caller holds.
+: A selection ring drawn outside the rims, empty for none, in any colour Tk reads. Its geometry belongs to the module, so it scales with the disc; its colour comes from the caller, because whether a dial is the selected one is a fact only the caller holds.
 
 *-size* *px*
 : The photo's width in pixels, fixed per target. The default is one line of `TkDefaultFont`. Asserting a new size draws a new photo and deletes the old one.
 
 ## THE TIMER
 
-One `after` loop serves every target, and only the targets with a count still running cost it anything; a thousand rows never asserted cost nothing. A visible target is redrawn when its wedge has moved by a pixel of rim. A target that cannot be seen is not drawn: a widget that is not viewable, or a row whose treeview is not viewable or that has no bbox, being scrolled out of view or under a closed parent. The loop sleeps for the shortest wait any running count wants, one pixel of rim travel clamped to 40 ms - 1 s, or that count's end if it comes sooner, so a dial revealed after a while hidden is redrawn within one frame.
+One `after` loop serves every target, and only the targets with a count still running cost it anything; a thousand rows never asserted cost nothing. The loop sleeps for the shortest wait any running count wants, and no count waits past its end:
+
+- A target that cannot be seen is not drawn, and is looked at again in a second. That is a widget that is not viewable, or a row whose treeview is not viewable or that has no bbox, being scrolled out of view or under a closed parent. When the toplevel holding a count is mapped again, such as a window brought back from the tray, the loop wakes at once, so its dials are current as it appears; a row scrolled into view is drawn within a second.
+- A count with more time left than its *span* shows a whole wedge, and sleeps until the time left falls to the span.
+- A count sweeping is redrawn when its wedge has moved by a pixel of rim, and waits one pixel of rim travel, clamped to 40 ms - 1 s.
+
+To hear a toplevel being mapped, the module adds the binding tag `dial::Reveal` to the end of the `bindtags` of each toplevel holding a count.
 
 Every time the module reads is `clock milliseconds`. A test or a screenshot rig that maps the `clock` ensemble's `milliseconds` to a fixed value gets the same frame every time.
 
-An assertion that changes something draws once, visible or not. An identical one checks only that the target still shows the module's photo, and points it back if not: a row deleted and inserted again under the same id, or another hand setting `-image`, gets its dial back on the next identical assertion.
+An assertion that changes something draws once, visible or not. An identical one draws nothing; it checks only that the target still shows the module's photo, and points it back if not, caption included. A row deleted and inserted again under the same id, a label made again at the same path, or another hand setting `-image`, gets its dial back on the next identical assertion. A photo deleted from under a target is made again, by the next assertion or the next frame. An assertion that cannot be drawn leaves no record, so repeating it is refused again.
 
-A target whose widget, treeview or row has gone is forgotten on the timer's next pass, or at the next assertion for a target at rest. Anything a target does wrong during a pass drops that target. The timer raises no background error.
+A counting target whose widget, treeview or row has gone is forgotten on the timer's next pass. A resting one is forgotten in the idle turn after the next assertion on any target: gone targets are swept once per idle turn, so a poll that asserts on every row costs time in proportion to the rows. Anything a target does wrong during a pass drops that target. The timer raises no background error.
+
+Sourcing the file again, in an interpreter where it is already loaded, keeps the faces, the targets and the one timer.
 
 ## NOTES
 
@@ -112,7 +120,7 @@ Tcl 9 and Tk 9, the latter for the svg photo format. The module is Tk-free at lo
 
 ## CHANGES
 
-**2.0**, in draft as `2.0a1`, which `package prefer latest` loads. The dial runs its own clock and draws into a target, a widget or a treeview row: `count`, `rest`, `clear` and `get` replace 1.0's `photo` and `show`, and a caller no longer ticks, computes the wedge, or hands photos back. A face may be one colour, and its ink is optional. A 1.0 caller stays on `dial-1.0.tm`, which remains beside it.
+**2.0**, in draft as `2.0a2`, which `package prefer latest` loads. The dial runs its own clock and draws into a target, a widget or a treeview row: `count`, `rest`, `clear` and `get` replace 1.0's `photo` and `show`, and a caller no longer ticks, computes the wedge, or hands photos back. A face may be one colour, and its ink is optional. A 1.0 caller stays on `dial-1.0.tm`, which remains beside it.
 
 ## KEYWORDS
 

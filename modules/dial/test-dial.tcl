@@ -45,7 +45,7 @@ interp bgerror {} [list apply {{msg opts} { lappend ::bgerrors $msg }}]
 
 set c [interp create]
 $c eval [list foreach md [glob -directory [file join $ROOT modules] -type d *] { ::tcl::tm::path add $md }]
-check "it loads in an interpreter without Tk" 2.0a1 \
+check "it loads in an interpreter without Tk" [package present dial] \
     [$c eval {package prefer latest; package require dial}]
 check "and creates no image there" "" [$c eval {info commands ::image}]
 interp delete $c
@@ -191,8 +191,8 @@ settle
 check "a withdrawn dial is not redrawn" $hid [pixels .w.d]
 wm deiconify .w
 update
-settle 1100
-check "shown again, it is redrawn" 0 [string equal $hid [pixels .w.d]]
+settle 200
+check "shown again, it is redrawn at once" 0 [string equal $hid [pixels .w.d]]
 
 # -- clear -------------------------------------------------------------------
 
@@ -224,7 +224,190 @@ update
 dial::rest .gone held
 destroy .gone
 dial::rest .lit held -size 32
-check "a destroyed resting label is forgotten at the next assertion" "" [dial::get .gone]
+update idletasks
+check "a destroyed resting label is forgotten after the next assertion" "" [dial::get .gone]
+
+# -- the timer sleeps when there is nothing to draw --------------------------
+
+proc passes {ms} {
+    set ::passes 0
+    trace add execution ::dial::Pass enter [list apply {{cmd op} { incr ::passes }}]
+    settle $ms
+    trace remove execution ::dial::Pass enter [list apply {{cmd op} { incr ::passes }}]
+    return $::passes
+}
+foreach t [dict keys $::dial::targets] { dial::clear $t }
+toplevel .h
+ttk::label .h.d
+pack .h.d
+update
+dial::count .h.d [expr {$NOW + 6000}] 6000 -size 22
+wm withdraw .h
+update
+check "with every count hidden, the timer looks once a second" 1 [expr {[passes 2500] <= 4}]
+set hid [pixels .h.d]
+incr NOW 3000
+wm deiconify .h
+update
+settle 200
+check "a window shown again wakes the timer at once" 0 [string equal $hid [pixels .h.d]]
+dial::count .h.d [expr {$NOW + 60000}] 6000 -size 22
+check "a wedge still whole sleeps until it starts to move" 1 [expr {[passes 1000] <= 2}]
+destroy .h
+
+# -- rows out of view are not drawn ------------------------------------------
+
+ttk::treeview .v -show tree -height 3
+pack .v
+for {set i 0} {$i < 20} {incr i} { .v insert {} end -id v$i -text "row $i" }
+.v insert {} end -id par -text "parent" -open 0
+.v insert par end -id kid -text "child"
+update
+proc paints {target ms} {
+    set ::paints 0
+    set tr [list apply [list {cmd op} "if {\[lindex \$cmd 1\] eq [list $target]} { incr ::paints }"]]
+    trace add execution ::dial::Paint enter $tr
+    settle $ms
+    trace remove execution ::dial::Paint enter $tr
+    return $::paints
+}
+dial::count {.v v15} [expr {$NOW + 10000}] 10000 -size 16
+dial::count {.v kid} [expr {$NOW + 10000}] 10000 -size 16
+incr NOW 3000
+check "a row scrolled out of view is not drawn" 0 [paints {.v v15} 1200]
+check "a row under a closed parent is not drawn" 0 [paints {.v kid} 1200]
+.v see v15
+update
+check "scrolled into view, it is drawn" 1 [expr {[paints {.v v15} 1200] > 0}]
+.v item par -open 1
+.v see kid
+update
+check "its parent opened, it is drawn" 1 [expr {[paints {.v kid} 1200] > 0}]
+destroy .v
+
+# -- a target that fails during a pass is dropped without a background error -
+
+ttk::treeview .e -show tree
+pack .e
+.e insert {} end -id x -text x
+update
+dial::count {.e x} [expr {$NOW + 10000}] 10000 -size 16
+rename .e ::e_real
+proc ::.e {args} {
+    if {[lindex $args 0] eq "bbox"} { error "a treeview that fails" }
+    ::e_real {*}$args
+}
+incr NOW 1000
+settle 300
+check "a row whose treeview fails mid-pass is dropped" "" [dial::get {.e x}]
+check "without a background error" "" $bgerrors
+rename ::.e ""
+rename ::e_real .e
+destroy .e
+
+# -- a photo deleted from under a target is made again -----------------------
+
+ttk::treeview .q -show tree
+pack .q
+.q insert {} end -id r -text r
+ttk::label .ql
+pack .ql
+update
+dial::rest {.q r} held -size 16
+image delete [.q item r -image]
+dial::rest {.q r} held -size 16
+check "a resting row whose photo was deleted gets a live one back" 1 [expr {[.q item r -image] in [image names]}]
+dial::rest .ql held -size 16
+image delete [.ql cget -image]
+check "a changed assertion after the photo was deleted is drawn" 0 [catch {dial::rest .ql busy -size 16}]
+check "on a live photo" 1 [expr {[.ql cget -image] in [image names]}]
+check "a ring colour Tk cannot read is refused" 1 [catch {dial::rest .ql held -ring nosuchcolour}]
+# A ttk::button takes -image but has no -foreground, so a caption on it
+# cannot be drawn.
+ttk::button .qb
+pack .qb
+check "a refused assertion is refused again when repeated" {1 1} \
+    [list [catch {dial::rest .qb busy -caption X}] [catch {dial::rest .qb busy -caption X}]]
+check "and leaves no record" "" [dial::get .qb]
+destroy .qb
+destroy .q .ql
+
+# -- colours are read as Tk reads them ---------------------------------------
+
+ttk::treeview .c -show tree
+pack .c
+.c insert {} end -id named -text n
+.c insert {} end -id hex -text h
+update
+dial::face named LightSteelBlue3
+dial::face hex "#a2b5cd"
+dial::rest {.c named} named -size 16
+dial::rest {.c hex} hex -size 16
+check "a colour named the way Tk names it draws as its hex" [pixels {.c hex}] [pixels {.c named}]
+check "a colour Tk cannot read is refused" 1 [catch {dial::face bad nosuchcolour}]
+check "and an ink" 1 [catch {dial::face bad "#123456" nosuchink}]
+destroy .c
+
+# -- captions the module set are taken back ----------------------------------
+
+ttk::label .cap
+pack .cap
+update
+dial::rest .cap busy -caption "USING" -size 32
+dial::clear .cap
+check "clear takes back the caption" "" [.cap cget -text]
+dial::rest .cap busy -caption "USING" -size 32
+dial::rest .cap busy -size 32
+check "an assertion without a caption takes back the old one" "" [.cap cget -text]
+dial::rest .cap busy -caption "USING" -size 32
+destroy .cap
+ttk::label .cap
+pack .cap
+update
+dial::rest .cap busy -caption "USING" -size 32
+check "a label made again at the same path gets its picture back" 1 [expr {[.cap cget -image] in [image names]}]
+check "and its caption" "USING" [.cap cget -text]
+destroy .cap
+
+# -- a face never defined follows cooling ------------------------------------
+
+ttk::treeview .u -show tree
+pack .u
+.u insert {} end -id r -text r
+update
+dial::rest {.u r} nosuchface -size 16
+set u0 [pixels {.u r}]
+dial::face cooling {#336699 #224466 #112233} "#ffffff"
+check "re-registering cooling redraws a face never defined" 0 [string equal $u0 [pixels {.u r}]]
+destroy .u
+
+# -- gone targets are swept once per idle turn, not per assertion ------------
+
+ttk::treeview .s -show tree
+pack .s
+for {set i 0} {$i < 50} {incr i} { .s insert {} end -id s$i -text s$i }
+update
+set sweeps 0
+trace add execution ::dial::Sweep enter [list apply {{cmd op} { incr ::sweeps }}]
+for {set i 0} {$i < 50} {incr i} { dial::rest [list .s s$i] held -size 16 }
+update idletasks
+check "fifty assertions sweep once" 1 $sweeps
+destroy .s
+
+# -- sourcing the file again keeps the dials, the faces and one timer --------
+
+ttk::label .r
+pack .r
+update
+dial::count .r [expr {$NOW + 60000}] 60000 -size 16
+set ink0 [dial::ink stopped]
+uplevel #0 [package ifneeded dial [package present dial]]
+check "a dial survives the file sourced again" count [dict get [dial::get .r] kind]
+check "and a face the caller defined" $ink0 [dial::ink stopped]
+set chains [llength [lmap id [after info] {
+    expr {[string match *dial::Pass* [lindex [after info $id] 0]] ? $id : [continue]}}]]
+check "and one timer" 1 [expr {$chains <= 1}]
+destroy .r
 
 # -- assertions a caller gets wrong are errors -------------------------------
 

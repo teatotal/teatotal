@@ -1,5 +1,5 @@
 package require Tcl 9
-package provide dial 2.0a1
+package provide dial 2.0a2
 
 # dial - a countdown drawn as a disc with a wedge that sweeps away, on its own
 # clock, in a label or in a treeview row.
@@ -32,37 +32,52 @@ namespace eval dial {
     variable CY 44.0
     variable R 39.0
 
-    # Faces: one colour (flat) or three (outer highlight, mid, rim), and the
-    # ink a caption is drawn in. `cooling` is the stock face of a count;
-    # `held` is a count run out with nothing yet acting on it; `busy` is the
-    # thing the dial counts for, under way. Each is mid-toned enough to sit on
-    # a white ground and light enough to sit on a near-black one. No green:
-    # green reads as go, and none of these states is one to act on.
-    variable faces {
-        cooling {#6f9ab8 #47708f #31536b}
-        held    {#a8adb4 #7b8189 #5a6066}
-        busy    {#f0cf7a #c79a2e #8a6a15}
-    }
-    variable inks {cooling #eef4fa held #1b1f24 busy #2a1f05}
+    # The state below is set on the first load only, so sourcing the file
+    # again keeps the faces a caller defined, the dials on screen, and one
+    # timer.
+    if {![info exists ::dial::targets]} {
+        # Faces: one colour (flat) or three (outer highlight, mid, rim), and
+        # the ink a caption is drawn in. `cooling` is the stock face of a
+        # count; `held` is a count run out with nothing yet acting on it;
+        # `busy` is the thing the dial counts for, under way. Each is
+        # mid-toned enough to sit on a white ground and light enough to sit on
+        # a near-black one. No green: green reads as go, and none of these
+        # states is one to act on.
+        variable faces {
+            cooling {#6f9ab8 #47708f #31536b}
+            held    {#a8adb4 #7b8189 #5a6066}
+            busy    {#f0cf7a #c79a2e #8a6a15}
+        }
+        variable inks {cooling #eef4fa held #1b1f24 busy #2a1f05}
 
-    # target -> {kind end span face caption ring size photo live step}. A
-    # target is a widget path, or a {treeview item} pair.
-    variable targets [dict create]
-    # The shared frame loop's after-id, "" when no count is running.
-    variable loop ""
+        # target -> {kind end span face caption ring size photo live step}.
+        # A target is a widget path, or a {treeview item} pair.
+        variable targets [dict create]
+        # after-ids of the shared frame loop and of the pending sweep for
+        # gone targets, "" when none is pending.
+        variable loop ""
+        variable sweep ""
+        # Colour as given -> #rrggbb, as Tk reads it.
+        variable rgb [dict create]
+    }
 }
 
 # Define or replace a face. Targets already wearing it are redrawn, so a
-# theme that re-registers its faces recolours every dial on screen.
+# theme that re-registers its faces recolours every dial on screen; targets
+# wearing a face never defined draw as `cooling` and follow it.
 proc dial::face {name colours {ink ""}} {
     variable faces; variable inks; variable targets
     if {[llength $colours] ni {1 3}} {
         error "dial::face: COLOURS is one colour or three, got \"$colours\""
     }
+    # A colour Tk cannot read is refused here when Tk is loaded; without Tk
+    # it is refused by the first assertion that draws the face.
+    if {[info commands ::winfo] ne ""} { foreach c [concat $colours $ink] { Rgb $c } }
     dict set faces $name $colours
     if {$ink eq ""} { dict unset inks $name } else { dict set inks $name $ink }
     dict for {t rec} $targets {
-        if {[dict get $rec face] eq $name} {
+        set f [dict get $rec face]
+        if {$f eq $name || ($name eq "cooling" && ![dict exists $faces $f])} {
             try { Draw $t } on error {} { Drop $t }
         }
     }
@@ -94,10 +109,11 @@ proc dial::clear {target} {
     variable targets
     set target [list {*}$target]
     if {![dict exists $targets $target]} return
-    set photo [dict get $targets $target photo]
+    set rec [dict get $targets $target]
     dict unset targets $target
-    catch { if {[Shown $target] eq $photo} { Point $target "" } }
-    catch { image delete $photo }
+    catch { if {[Shown $target] eq [dict get $rec photo]} { Point $target "" } }
+    catch { Uncaption $target $rec }
+    catch { image delete [dict get $rec photo] }
 }
 
 # What was last asserted on a target, "" for one the module does not know.
@@ -148,30 +164,86 @@ proc dial::Assert {kind target end span opts} {
     if {![string is entier -strict $size] || $size <= 0} {
         error "dial::$kind: -size is a positive pixel width, got \"$size\""
     }
-    Sweep
+    if {$ring ne ""} { Rgb $ring }
+    # Gone targets are swept once per idle turn, not once per assertion, so a
+    # poll over many rows stays linear in their number.
+    variable sweep
+    if {$sweep eq ""} { set sweep [after idle dial::Sweep] }
+    if {$kind eq "count"} { Watch $target }
     set want [dict create kind $kind end $end span $span face $face \
         caption $caption ring $ring size $size]
 
     set old ""
+    set photo ""
     if {[dict exists $targets $target]} {
         set rec [dict get $targets $target]
         if {[dict filter $rec key kind end span face caption ring size] eq $want} {
-            # Nothing changed, but the picture may have: an item deleted and
-            # inserted again, or another hand setting -image.
-            if {[Shown $target] ne [dict get $rec photo]} { Point $target [dict get $rec photo] }
+            # Nothing changed, but the picture may have: a row deleted and
+            # inserted again, a label made again at the same path, another
+            # hand setting -image, or the photo deleted.
+            set photo [dict get $rec photo]
+            if {[catch {image type $photo}]} {
+                Draw $target
+            } elseif {[Shown $target] ne $photo} {
+                Point $target $photo
+                Caption $target $rec
+            }
             return
         }
+        if {[dict get $rec caption] ne "" && $caption eq ""} { Uncaption $target $rec }
         set photo [dict get $rec photo]
         if {[dict get $rec size] != $size} { set old $photo; set photo "" }
-    } else {
-        set photo ""
     }
     if {$photo eq ""} { set photo [image create photo] }
     dict set targets $target [dict merge $want \
         [dict create photo $photo live [expr {$kind eq "count"}] step ""]]
-    Draw $target
+    # An assertion that cannot be drawn leaves no record behind, so the same
+    # assertion repeated is refused again rather than taken as identical.
+    try {
+        Draw $target
+    } on error {msg opts} {
+        Drop $target
+        return -options $opts $msg
+    }
     if {$old ne ""} { catch { image delete $old } }
     if {[dict get $targets $target live]} { Schedule }
+}
+
+# Take back a caption the module set, when the label still shows it.
+proc dial::Uncaption {t rec} {
+    if {[llength $t] == 1 && [dict get $rec caption] ne ""
+            && [$t cget -text] eq [dict get $rec caption]} {
+        $t configure -text ""
+    }
+}
+
+# Wake the timer when the toplevel holding a count is mapped again, such as a
+# window brought back from the tray, so its dials are current at once rather
+# than at the hidden rate's next look.
+proc dial::Watch {t} {
+    set top [winfo toplevel [lindex $t 0]]
+    set tags [bindtags $top]
+    if {"dial::Reveal" ni $tags} {
+        bindtags $top [linsert $tags end dial::Reveal]
+        bind dial::Reveal <Map> dial::Wake
+    }
+}
+
+proc dial::Wake {} {
+    variable loop
+    if {$loop ne ""} { Schedule }
+}
+
+# A colour as #rrggbb. nanosvg reads hex and a few names, and draws any other
+# name grey without a word; Tk reads every name it knows, including a
+# platform's system colours, and refuses the rest.
+proc dial::Rgb {c} {
+    variable rgb
+    if {![dict exists $rgb $c]} {
+        lassign [winfo rgb . $c] r g b
+        dict set rgb $c [format #%02x%02x%02x [expr {$r >> 8}] [expr {$g >> 8}] [expr {$b >> 8}]]
+    }
+    return [dict get $rgb $c]
 }
 
 # Draw a target as asserted, whatever its visibility, and point it at its
@@ -184,7 +256,11 @@ proc dial::Draw {t} {
         set p [Share [dict get $rec end] [dict get $rec span] [clock milliseconds]]
     }
     Paint $t $p
-    Point $t [dict get $rec photo]
+    Point $t [dict get $targets $t photo]
+    Caption $t $rec
+}
+
+proc dial::Caption {t rec} {
     if {[llength $t] == 1 && [dict get $rec caption] ne ""} {
         $t configure -text [dict get $rec caption] -compound center \
             -foreground [ink [dict get $rec face]]
@@ -205,23 +281,29 @@ proc dial::Step {p size} {
 
 # Render into the target's own photo in place. The copy's `set` rule replaces
 # every pixel, alpha included; the default rule would composite each frame's
-# anti-aliased edge over the last one's and thicken it.
+# anti-aliased edge over the last one's and thicken it. A photo deleted from
+# under the target is made again and the target pointed at it.
 proc dial::Paint {t p} {
     variable targets
     set rec [dict get $targets $t]
+    set photo [dict get $rec photo]
+    set fresh [catch {image type $photo}]
+    if {$fresh} {
+        set photo [image create photo]
+        dict set targets $t photo $photo
+    }
     set tmp [image create photo -data [Svg $p [dict get $rec face] [dict get $rec ring]] \
         -format [list svg -scaletowidth [dict get $rec size]]]
     try {
-        [dict get $rec photo] copy $tmp -compositingrule set
+        $photo copy $tmp -compositingrule set
     } finally {
         image delete $tmp
     }
     dict set targets $t step [Step $p [dict get $rec size]]
+    if {$fresh} { Point $t $photo }
 }
 
-# Point a target at a photo ("" for none). A ttk::treeview does not repaint
-# an item when the photo it shows changes in place, so the frame loop calls
-# this for tree rows after every frame; a label repaints on its own.
+# Point a target at a photo ("" for none).
 proc dial::Point {t photo} {
     if {[llength $t] == 1} {
         $t configure -image $photo
@@ -261,7 +343,8 @@ proc dial::Drop {t} {
 # Forget targets whose widget or item has gone, so a caller that destroys a
 # label without clearing it does not leave its photo behind.
 proc dial::Sweep {} {
-    variable targets
+    variable targets; variable sweep
+    set sweep ""
     dict for {t rec} $targets {
         if {[catch {Exists $t} ok] || !$ok} { Drop $t }
     }
@@ -274,12 +357,15 @@ proc dial::Schedule {} {
 }
 
 # One pass of the shared frame loop. It walks only the targets with a count
-# still running. A visible one is redrawn when its wedge has moved a pixel of
-# rim; a hidden one is not drawn. A count that reaches its end is drawn lit
-# once and leaves the loop. The next pass comes after the shortest wait any
-# running count wants: one pixel of rim travel, clamped to 40-1000 ms, or its
-# end if that is sooner. Anything a target does wrong drops that target; the
-# loop raises no background error.
+# still running, and each says how long it can wait:
+#   hidden: not drawn, and looked at again in a second;
+#   visible with more time left than its span: the wedge is whole, so it
+#     waits until the time left falls to the span;
+#   visible and sweeping: redrawn when the wedge has moved a pixel of rim,
+#     and waits one pixel of rim travel, clamped to 40-1000 ms.
+# None waits past its end. At its end a count is drawn lit once and leaves the
+# loop. Anything a target does wrong drops that target; the loop raises no
+# background error.
 proc dial::Pass {} {
     variable targets; variable loop
     set loop ""
@@ -289,28 +375,40 @@ proc dial::Pass {} {
         if {![dict get $rec live]} continue
         try {
             if {![Exists $t]} { Drop $t; continue }
-            set left [expr {[dict get $rec end] - $now}]
+            set end [dict get $rec end]
+            set span [dict get $rec span]
+            set left [expr {$end - $now}]
             if {$left <= 0} {
-                Paint $t 0.0
-                if {[llength $t] == 2} { Point $t [dict get $rec photo] }
+                Frame $t 0.0
                 dict set targets $t live 0
                 continue
             }
-            if {[Visible $t]} {
-                set p [Share [dict get $rec end] [dict get $rec span] $now]
-                if {[Step $p [dict get $rec size]] != [dict get $rec step]} {
-                    Paint $t $p
-                    if {[llength $t] == 2} { Point $t [dict get $rec photo] }
-                }
+            if {![Visible $t]} {
+                set wait 1000
+            } elseif {$left > $span} {
+                set wait [expr {$left - $span}]
+            } else {
+                set p [Share $end $span $now]
+                if {[Step $p [dict get $rec size]] != [dict get $rec step]} { Frame $t $p }
+                set steps [expr {int(ceil(acos(-1) * [dict get $rec size]))}]
+                set wait [expr {max(40, min(1000, $span / $steps))}]
             }
-            set steps [expr {int(ceil(acos(-1) * [dict get $rec size]))}]
-            set wait [expr {max(40, min(1000, [dict get $rec span] / $steps, $left))}]
+            set wait [expr {min($wait, $left)}]
             if {$next eq "" || $wait < $next} { set next $wait }
         } on error {} {
             Drop $t
         }
     }
     if {$next ne ""} { set loop [after $next dial::Pass] }
+}
+
+# Draw one frame. A treeview does not repaint a row when the photo it shows
+# changes in place, so a row is pointed at its photo again; a label repaints
+# on its own.
+proc dial::Frame {t p} {
+    variable targets
+    Paint $t $p
+    if {[llength $t] == 2} { Point $t [dict get $targets $t photo] }
 }
 
 # The disc as SVG: the face's gradient, two rims, the wedge over the share
@@ -320,7 +418,8 @@ proc dial::Svg {p face ring} {
     if {![dict exists $faces $face]} { set face cooling }
     set colours [dict get $faces $face]
     if {[llength $colours] == 1} { set colours [lrepeat 3 $colours] }
-    lassign $colours hi mid lo
+    lassign [lmap c $colours { Rgb $c }] hi mid lo
+    if {$ring ne ""} { set ring [Rgb $ring] }
 
     set b "<defs><radialGradient id='f' gradientUnits='userSpaceOnUse'"
     append b " cx='30' cy='26' r='58'>"
