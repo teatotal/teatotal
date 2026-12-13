@@ -1,5 +1,5 @@
 package require Tcl 9
-package provide dial 2.0a2
+package provide dial 2.0
 
 # dial - a countdown drawn as a disc with a wedge that sweeps away, on its own
 # clock, in a label or in a treeview row.

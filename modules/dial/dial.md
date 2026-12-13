@@ -64,7 +64,7 @@ Each stock face is mid-toned enough to sit on a white ground and light enough to
 : Show *face* on *target* with no wedge and no timer.
 
 **dial::clear** *target*
-: Take the dial off *target*: its `-image` is emptied if it still shows the module's photo, a caption the module set is taken back if the label still shows it, the photo is deleted, and the target is forgotten. A target the module does not know is left alone, so a caller may clear every row it is not counting on each poll.
+: Take the dial off *target*: its `-image` is emptied if it still shows the module's photo, a caption the module set is taken back if the label still shows it (its `-compound` and `-foreground` stay as the module set them), the photo is deleted, and the target is forgotten. A target the module does not know is left alone, so a caller may clear every row it is not counting on each poll.
 
 **dial::get** *target*
 : What was last asserted on *target*, as a dict of `kind` (`count` or `rest`), `end`, `span`, `face`, `caption`, `ring` and `size`, or the empty string for a target the module does not know. It is how a test reads a dial without comparing pixels.
@@ -120,7 +120,7 @@ Tcl 9 and Tk 9, the latter for the svg photo format. The module is Tk-free at lo
 
 ## CHANGES
 
-**2.0**, in draft as `2.0a2`, which `package prefer latest` loads. The dial runs its own clock and draws into a target, a widget or a treeview row: `count`, `rest`, `clear` and `get` replace 1.0's `photo` and `show`, and a caller no longer ticks, computes the wedge, or hands photos back. A face may be one colour, and its ink is optional. A 1.0 caller stays on `dial-1.0.tm`, which remains beside it.
+**2.0**. The dial runs its own clock and draws into a target, a widget or a treeview row: `count`, `rest`, `clear` and `get` replace 1.0's `photo` and `show`, and a caller no longer ticks, computes the wedge, or hands photos back. A face may be one colour, and its ink is optional. A 1.0 caller stays on `dial-1.0.tm`, which remains beside it.
 
 ## KEYWORDS
 
