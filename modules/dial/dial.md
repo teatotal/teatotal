@@ -120,7 +120,7 @@ Tcl 9 and Tk 9, the latter for the svg photo format. The module is Tk-free at lo
 
 ## CHANGES
 
-**2.0.1**, in draft as `2.0.1a1`, which `package prefer latest` loads. A row scrolled into view or opened inside a window already shown is drawn within a frame, not within a second. The `dial::Reveal` tag goes first among a toplevel's bindtags, so a caller's `<Map>` binding that breaks no longer cancels the wake. A refused assertion takes its dial off the target. Colours are read through Tk at each render, so a system colour that follows light or dark mode is drawn as it is now. The calls are unchanged.
+**2.0.1**. A row scrolled into view or opened inside a window already shown is drawn within a frame, not within a second. The `dial::Reveal` tag goes first among a toplevel's bindtags, so a caller's `<Map>` binding that breaks no longer cancels the wake. A refused assertion takes its dial off the target. Colours are read through Tk at each render, so a system colour that follows light or dark mode is drawn as it is now. The calls are unchanged.
 
 **2.0**. The dial runs its own clock and draws into a target, a widget or a treeview row: `count`, `rest`, `clear` and `get` replace 1.0's `photo` and `show`, and a caller no longer ticks, computes the wedge, or hands photos back. A face may be one colour, and its ink is optional. A 1.0 caller stays on `dial-1.0.tm`, which remains beside it.
 
