@@ -247,15 +247,19 @@ update
 check "with every count hidden, the timer looks once a second" 1 [expr {[passes 2500] <= 4}]
 set hid [pixels .h.d]
 incr NOW 3000
+bind .h <Map> break
 wm deiconify .h
 update
 settle 200
 check "a window shown again wakes the timer at once" 0 [string equal $hid [pixels .h.d]]
+check "even when the caller's own <Map> binding breaks" 1 [expr {"dial::Reveal" eq [lindex [bindtags .h] 0]}]
 dial::count .h.d [expr {$NOW + 60000}] 6000 -size 22
 check "a wedge still whole sleeps until it starts to move" 1 [expr {[passes 1000] <= 2}]
 destroy .h
 
 # -- rows out of view are not drawn ------------------------------------------
+
+foreach t [dict keys $::dial::targets] { dial::clear $t }
 
 ttk::treeview .v -show tree -height 3
 pack .v
@@ -278,11 +282,11 @@ check "a row scrolled out of view is not drawn" 0 [paints {.v v15} 1200]
 check "a row under a closed parent is not drawn" 0 [paints {.v kid} 1200]
 .v see v15
 update
-check "scrolled into view, it is drawn" 1 [expr {[paints {.v v15} 1200] > 0}]
+check "scrolled into view in a window already shown, it is drawn within a frame" 1 [expr {[paints {.v v15} 300] > 0}]
 .v item par -open 1
 .v see kid
 update
-check "its parent opened, it is drawn" 1 [expr {[paints {.v kid} 1200] > 0}]
+check "its parent opened, it is drawn within a frame" 1 [expr {[paints {.v kid} 300] > 0}]
 destroy .v
 
 # -- a target that fails during a pass is dropped without a background error -
@@ -326,6 +330,9 @@ check "a ring colour Tk cannot read is refused" 1 [catch {dial::rest .ql held -r
 # cannot be drawn.
 ttk::button .qb
 pack .qb
+dial::rest .qb busy -size 16
+check "a refused change takes the dial off the target" {1 {}} \
+    [list [catch {dial::rest .qb busy -size 16 -caption X}] [.qb cget -image]]
 check "a refused assertion is refused again when repeated" {1 1} \
     [list [catch {dial::rest .qb busy -caption X}] [catch {dial::rest .qb busy -caption X}]]
 check "and leaves no record" "" [dial::get .qb]

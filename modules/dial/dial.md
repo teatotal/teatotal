@@ -90,15 +90,15 @@ The options of `count` and `rest`:
 
 One `after` loop serves every target, and only the targets with a count still running cost it anything; a thousand rows never asserted cost nothing. The loop sleeps for the shortest wait any running count wants, and no count waits past its end:
 
-- A target that cannot be seen is not drawn, and is looked at again in a second. That is a widget that is not viewable, or a row whose treeview is not viewable or that has no bbox, being scrolled out of view or under a closed parent. When the toplevel holding a count is mapped again, such as a window brought back from the tray, the loop wakes at once, so its dials are current as it appears; a row scrolled into view is drawn within a second.
 - A count with more time left than its *span* shows a whole wedge, and sleeps until the time left falls to the span.
-- A count sweeping is redrawn when its wedge has moved by a pixel of rim, and waits one pixel of rim travel, clamped to 40 ms - 1 s.
+- A count sweeping where it can be seen is redrawn when its wedge has moved by a pixel of rim, and waits one pixel of rim travel, clamped to 40 ms - 1 s.
+- A count sweeping where it cannot be seen is not drawn. In a window that is shown - a widget that is not viewable, or a row scrolled out of view or under a closed parent, which the treeview gives no bbox - it is looked at again at the same interval, so it is current when it comes into view. In a window that is not shown it is looked at once a second, and when that toplevel is mapped again, such as a window brought back from the tray, the loop wakes at once.
 
-To hear a toplevel being mapped, the module adds the binding tag `dial::Reveal` to the end of the `bindtags` of each toplevel holding a count.
+To hear a toplevel being mapped, the module puts the binding tag `dial::Reveal` first in the `bindtags` of each toplevel holding a count, so a caller's own `<Map>` binding on the toplevel runs after it, and one ending in `break` does not cancel the wake.
 
 Every time the module reads is `clock milliseconds`. A test or a screenshot rig that maps the `clock` ensemble's `milliseconds` to a fixed value gets the same frame every time.
 
-An assertion that changes something draws once, visible or not. An identical one draws nothing; it checks only that the target still shows the module's photo, and points it back if not, caption included. A row deleted and inserted again under the same id, a label made again at the same path, or another hand setting `-image`, gets its dial back on the next identical assertion. A photo deleted from under a target is made again, by the next assertion or the next frame. An assertion that cannot be drawn leaves no record, so repeating it is refused again.
+An assertion that changes something draws once, visible or not. An identical one draws nothing; it checks only that the target still shows the module's photo, and points it back if not, caption included. A row deleted and inserted again under the same id, a label made again at the same path, or another hand setting `-image`, gets its dial back on the next identical assertion. A photo deleted from under a target is made again, by the next assertion or the next frame. An assertion that cannot be drawn leaves no record and no dial on the target, so repeating it is refused again.
 
 A counting target whose widget, treeview or row has gone is forgotten on the timer's next pass. A resting one is forgotten in the idle turn after the next assertion on any target: gone targets are swept once per idle turn, so a poll that asserts on every row costs time in proportion to the rows. Anything a target does wrong during a pass drops that target. The timer raises no background error.
 
@@ -119,6 +119,8 @@ A frame, render and in-place copy together, measured about 0.09 ms for a 16 px r
 Tcl 9 and Tk 9, the latter for the svg photo format. The module is Tk-free at load - it defines procedures and nothing else, and creates no image before the first assertion - so it can be required into an interpreter that has no Tk and may never draw.
 
 ## CHANGES
+
+**2.0.1**, in draft as `2.0.1a1`, which `package prefer latest` loads. A row scrolled into view or opened inside a window already shown is drawn within a frame, not within a second. The `dial::Reveal` tag goes first among a toplevel's bindtags, so a caller's `<Map>` binding that breaks no longer cancels the wake. A refused assertion takes its dial off the target. Colours are read through Tk at each render, so a system colour that follows light or dark mode is drawn as it is now. The calls are unchanged.
 
 **2.0**. The dial runs its own clock and draws into a target, a widget or a treeview row: `count`, `rest`, `clear` and `get` replace 1.0's `photo` and `show`, and a caller no longer ticks, computes the wedge, or hands photos back. A face may be one colour, and its ink is optional. A 1.0 caller stays on `dial-1.0.tm`, which remains beside it.
 
