@@ -51,6 +51,8 @@ set DEMOS [dict create \
         runargs {} teaches "the substring a regex cannot match without"] \
     deadman    [dict create file deadman-demo.tcl kind CLI page deadman.md \
         runargs {} teaches "a subprocess watchdog that owns the whole kill"] \
+    awake      [dict create file awake-demo.tcl kind CLI page awake.md \
+        runargs {} teaches "a clock that a suspended laptop cannot run down"] \
     jobpool    [dict create file jobpool-demo.tcl kind CLI page jobpool.md \
         runargs {} teaches "a worker pool that owns each job's lifecycle"] \
     jobloop    [dict create file jobloop-demo.tcl kind CLI page jobloop.md \
